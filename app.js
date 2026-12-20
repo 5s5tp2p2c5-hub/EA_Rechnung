@@ -292,6 +292,16 @@ function catForm(c, type) {
   };
 }
 
+/* ---------- Excel-Bibliothek bei Bedarf laden (lokal, sonst CDN) ---------- */
+const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error(src)); document.head.appendChild(s); });
+async function ensureXLSX() {
+  if (window.XLSX) return;
+  for (const u of ['vendor/xlsx.full.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js']) {
+    try { await loadScript(u); if (window.XLSX) return; } catch (e) { }
+  }
+  throw new Error('Die Excel-Bibliothek konnte nicht geladen werden. Prüfe, ob im GitHub-Repository der Ordner „vendor“ mit der Datei xlsx.full.min.js liegt, oder ob du online bist.');
+}
+
 /* ---------- Backup, Import, Export ---------- */
 function viewBackup() {
   header('Backup', true);
@@ -319,6 +329,7 @@ async function exportFile(kind) {
     const q = s => '"' + String(s).replace(/"/g, '""') + '"', n = v => String(v).replace('.', ',');
     blob = new Blob(['\ufeffDatum;Text;Einnahme;Ausgaben;Kategorie\r\n' + sorted.map(e => [dmy(e.date), q(e.text), e.type === 'in' ? n(e.amount) : '', e.type === 'out' ? n(e.amount) : '', q(cat(e.cat).name)].join(';')).join('\r\n')], { type: 'text/csv' }); name = `Haushaltsbuch-${stamp}.csv`;
   } else {
+    try { await ensureXLSX(); } catch (e) { alert(e.message); return; }
     const wb = XLSX.utils.book_new(), by = {}; sorted.forEach(e => (by[e.date.slice(0, 4)] = by[e.date.slice(0, 4)] || []).push(e));
     Object.keys(by).sort().forEach(y => {
       const ws = XLSX.utils.aoa_to_sheet([['Datum', 'Text', 'Einnahme', 'Ausgaben', 'Kategorie']].concat(by[y].map(e => ['', e.text, e.type === 'in' ? e.amount : null, e.type === 'out' ? e.amount : null, cat(e.cat).name])));
@@ -340,7 +351,8 @@ async function importFile(file) {
       if (!confirm(`Backup mit ${j.entries.length} Buchungen laden? Die aktuellen Daten werden ersetzt (vorher wird automatisch ein Backup angelegt).`)) return;
       snapshot('vor Import'); D = { cats: j.cats, entries: j.entries, seq: j.seq || j.entries.length }; await flush(); toast('Backup geladen');
     } else {
-      const res = EAX.parseWorkbook(XLSX, XLSX.read(buf, { type: 'array' }));
+      await ensureXLSX();
+      const res = EAX.parseWorkbook(XLSX, XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: false }));
       if (!res.entries.length) throw new Error('Keine Buchungen gefunden (erwartet: Spalten Datum, Text, Einnahme, … Ausgaben)');
       const have = {}, key = e => [e.date, e.text, e.type, e.amount, e.cat].join('|');
       D.entries.forEach(e => have[key(e)] = (have[key(e)] || 0) + 1);
